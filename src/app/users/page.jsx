@@ -73,12 +73,7 @@ function RoleSelector({ value, onChange, lang, disabled = false }) {
   );
 }
 
-function ProjectPicker({ projects, selectedIds, onChange, lang, disabled = false }) {
-  const [restrictMode, setRestrictMode] = useState(selectedIds.length > 0);
-  useEffect(() => {
-    if (selectedIds.length > 0) setRestrictMode(true);
-  }, [selectedIds.length]);
-
+function ProjectPicker({ projects, selectedIds, accessMode, onAccessModeChange, onChange, lang, disabled = false }) {
   const toggleId = (id) => {
     const next = selectedIds.includes(id)
       ? selectedIds.filter((item) => item !== id)
@@ -93,8 +88,8 @@ function ProjectPicker({ projects, selectedIds, onChange, lang, disabled = false
           <button
             type="button"
             disabled={disabled}
-            data-active={!restrictMode}
-            onClick={() => { setRestrictMode(false); onChange([]); }}
+            data-active={accessMode === 'all'}
+            onClick={() => onAccessModeChange('all')}
             className="user-project-mode-btn"
           >
             {lang === 'ar' ? 'جميع المشاريع (افتراضي)' : 'All Projects (Default)'}
@@ -102,20 +97,31 @@ function ProjectPicker({ projects, selectedIds, onChange, lang, disabled = false
           <button
             type="button"
             disabled={disabled}
-            data-active={restrictMode}
-            onClick={() => setRestrictMode(true)}
+            data-active={accessMode === 'selected'}
+            onClick={() => onAccessModeChange('selected')}
             className="user-project-mode-btn"
           >
-            {lang === 'ar' ? 'مشاريع محددة فقط' : 'Selected Projects Only'}
+            {lang === 'ar' ? `مشاريع محددة فقط (${projects.length})` : `Selected Projects Only (${projects.length})`}
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            data-active={accessMode === 'none'}
+            onClick={() => onAccessModeChange('none')}
+            className="user-project-mode-btn"
+          >
+            {lang === 'ar' ? 'بدون مشاريع' : 'No Projects'}
           </button>
         </div>
         <span className="user-muted text-xs">
-          {!restrictMode || selectedIds.length === 0
-            ? (lang === 'ar' ? 'يصل الموظف إلى جميع مشاريع المشتريات' : 'Employee can access all procurement projects')
-            : (lang === 'ar' ? `تم تحديد ${selectedIds.length} مشروع` : `${selectedIds.length} project(s) selected`)}
+          {accessMode === 'all'
+            ? (lang === 'ar' ? `يصل الموظف إلى جميع مشاريع المشتريات (${projects.length})` : `Employee can access all ${projects.length} procurement project(s)`)
+            : accessMode === 'none'
+              ? (lang === 'ar' ? 'لا يصل الموظف إلى أي مشروع مشتريات' : 'Employee has no procurement project access')
+              : (lang === 'ar' ? `تم تحديد ${selectedIds.length} من ${projects.length} مشروع` : `${selectedIds.length} of ${projects.length} project(s) selected`)}
         </span>
       </div>
-      {restrictMode && (
+      {accessMode === 'selected' && (
         projects.length === 0 ? (
           <p className="user-muted text-xs">
             {lang === 'ar' ? 'لا توجد مشاريع مشتريات مسجلة بعد.' : 'No procurement projects available yet.'}
@@ -153,6 +159,7 @@ function EditUserAccessDialog({ user, projects, lang, onCancel, onSave }) {
   const titleId = useId();
   const [role, setRole] = useState(user.role);
   const [projectIds, setProjectIds] = useState(Array.isArray(user.procurementProjectIds) ? user.procurementProjectIds : []);
+  const [projectAccess, setProjectAccess] = useState(user.procurementAccess || (user.procurementProjectIds?.length ? 'selected' : 'all'));
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -176,6 +183,7 @@ function EditUserAccessDialog({ user, projects, lang, onCancel, onSave }) {
       const patch = {
         role,
         procurementProjectIds: showProjects ? projectIds : [],
+        procurementAccess: showProjects ? projectAccess : (role === ROLES.SUPERUSER ? 'all' : 'none'),
       };
       if (password) patch.password = password;
       await onSave(user, patch);
@@ -233,7 +241,7 @@ function EditUserAccessDialog({ user, projects, lang, onCancel, onSave }) {
               <span className="mb-1.5 block">
                 {lang === 'ar' ? 'مشاريع المشتريات المسموح بها' : 'Allowed Procurement Projects'}
               </span>
-              <ProjectPicker projects={projects} selectedIds={projectIds} onChange={setProjectIds} lang={lang} disabled={busy} />
+              <ProjectPicker projects={projects} selectedIds={projectIds} accessMode={projectAccess} onAccessModeChange={setProjectAccess} onChange={setProjectIds} lang={lang} disabled={busy} />
             </div>
           )}
         </div>
@@ -317,6 +325,7 @@ export default function UsersAdminPage() {
   const [department, setDepartment] = useState('');
   const [role, setRole] = useState('procurement');
   const [selectedProjectIds, setSelectedProjectIds] = useState([]);
+  const [projectAccess, setProjectAccess] = useState('all');
   const [search, setSearch] = useState('');
   const { lang, dir, toggleLang } = usePortalLanguage();
   const toast = useToast();
@@ -342,6 +351,7 @@ export default function UsersAdminPage() {
         colActions: 'إجراءات',
         allProjects: 'جميع المشاريع',
         selectedProjects: (n) => `${n} مشاريع محددة`,
+        noProjects: 'بدون مشاريع',
         editTitle: 'تعديل الصلاحيات',
         directory: 'المستخدمون المسجلون',
         empty: 'لا يوجد مستخدمون مسجلون في قاعدة البيانات بعد.',
@@ -369,6 +379,7 @@ export default function UsersAdminPage() {
         colActions: 'Actions',
         allProjects: 'All Projects',
         selectedProjects: (n) => `${n} project(s)`,
+        noProjects: 'No projects',
         editTitle: 'Edit Access',
         directory: 'Registered users',
         empty: 'No users registered in the database yet.',
@@ -378,8 +389,21 @@ export default function UsersAdminPage() {
         delTitle: 'Delete',
       };
 
-  async function loadUsers() {
-    setLoading(true);
+  const query = search.trim().toLocaleLowerCase(lang === 'ar' ? 'ar' : 'en');
+  const nameCollator = new Intl.Collator(lang === 'ar' ? 'ar' : 'en', {
+    sensitivity: 'base',
+    numeric: true,
+  });
+  const visibleUsers = users
+    .filter((user) => {
+      if (!query) return true;
+      return [user.name, user.email, user.department, roleLabel(user.role, lang)]
+        .some((value) => String(value || '').toLocaleLowerCase(lang === 'ar' ? 'ar' : 'en').includes(query));
+    })
+    .sort((a, b) => nameCollator.compare(a.name || '', b.name || '') || nameCollator.compare(a.email || '', b.email || ''));
+
+  async function loadUsers({ silent = false } = {}) {
+    if (!silent) setLoading(true);
     setError('');
     try {
       const [usersRes, procRes] = await Promise.all([
@@ -394,15 +418,28 @@ export default function UsersAdminPage() {
         setProjects(Array.isArray(procData.projects) ? procData.projects : []);
       }
     } catch (err) {
-      setError(err.message);
-      toast.error(err.message);
+      if (!silent) {
+        setError(err.message);
+        toast.error(err.message);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
   useEffect(() => {
     loadUsers();
+    const refresh = () => {
+      if (document.visibilityState === 'visible') loadUsers({ silent: true });
+    };
+    const interval = setInterval(refresh, 15_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, []);
 
   async function createUser(event) {
@@ -420,6 +457,7 @@ export default function UsersAdminPage() {
         body: JSON.stringify({
           ...values,
           procurementProjectIds: canPickProjects ? selectedProjectIds : [],
+          procurementAccess: canPickProjects ? projectAccess : (role === ROLES.SUPERUSER ? 'all' : 'none'),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -430,6 +468,7 @@ export default function UsersAdminPage() {
       setDepartment('');
       setRole('procurement');
       setSelectedProjectIds([]);
+      setProjectAccess('all');
       const msg = `User ${data.user.email} added.`;
       setSuccess(msg);
       toast.success(msg);
@@ -579,7 +618,7 @@ export default function UsersAdminPage() {
                       ? 'صلاحية مشاريع المشتريات'
                       : 'Procurement Projects Access'}
                   </span>
-                  <ProjectPicker projects={projects} selectedIds={selectedProjectIds} onChange={setSelectedProjectIds} lang={lang} />
+                  <ProjectPicker projects={projects} selectedIds={selectedProjectIds} accessMode={projectAccess} onAccessModeChange={setProjectAccess} onChange={setSelectedProjectIds} lang={lang} />
                 </div>
               )}
               <div className="sm:col-span-2 lg:col-span-4 flex justify-end pt-1">
@@ -621,25 +660,20 @@ export default function UsersAdminPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {users.filter((u) => {
-                      const q = search.trim().toLowerCase();
-                      if (!q) return true;
-                      return [u.name, u.email, u.department, roleLabel(u.role, lang)].some((v) => String(v || '').toLowerCase().includes(q));
-                    }).length === 0 ? (
+                    {visibleUsers.length === 0 ? (
                       <tr><td colSpan={7} className="user-muted px-4 py-6 text-center">{labels.empty}</td></tr>
-                    ) : users.filter((u) => {
-                      const q = search.trim().toLowerCase();
-                      if (!q) return true;
-                      return [u.name, u.email, u.department, roleLabel(u.role, lang)].some((v) => String(v || '').toLowerCase().includes(q));
-                    }).map((u) => {
+                    ) : visibleUsers.map((u) => {
                       const assignedIds = Array.isArray(u.procurementProjectIds) ? u.procurementProjectIds : [];
                       const assignedCount = assignedIds.length;
-                      const isRestricted = u.role !== ROLES.SUPERUSER && canAccessModule(u.role, ROLES.PROCUREMENT) && assignedCount > 0;
+                      const accessMode = u.procurementAccess || (assignedCount ? 'selected' : 'all');
+                      const isRestricted = u.role !== ROLES.SUPERUSER && canAccessModule(u.role, ROLES.PROCUREMENT) && accessMode !== 'all';
                       const projectText = u.role === ROLES.SUPERUSER || !canAccessModule(u.role, ROLES.PROCUREMENT)
                         ? '—'
-                        : assignedCount === 0
-                          ? labels.allProjects
-                          : labels.selectedProjects(assignedCount);
+                        : accessMode === 'none'
+                          ? labels.noProjects
+                          : accessMode === 'all'
+                            ? labels.allProjects
+                            : labels.selectedProjects(assignedCount);
                       const initials = String(u.name || u.email || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() || '').join('');
                       return (
                       <tr key={u.id}>
