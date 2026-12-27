@@ -37,9 +37,10 @@ async function startServer(t, cwd, readyPath, env) {
   await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve));
   const port = socket.address().port;
   await new Promise(resolve => socket.close(resolve));
-  const next = require.resolve('next/dist/bin/next', { paths: [cwd] });
-  const child = spawn(process.execPath, [next, 'start', '-H', '127.0.0.1', '-p', String(port)],
-    { cwd, env: { ...env, NODE_ENV: 'production' }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [resolve(cwd, '.next/standalone/server.js')], {
+    cwd, env: { ...env, NODE_ENV: 'production', HOSTNAME: '127.0.0.1', PORT: String(port) },
+    windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
   let logs = '';
   child.stdout.on('data', data => logs += data);
   child.stderr.on('data', data => logs += data);
